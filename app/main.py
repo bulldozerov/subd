@@ -3,22 +3,17 @@ import streamlit as st
 
 from admin import admin_panel
 from auth import login
+from layout import load_styles
 from reader import reader_panel
 
-st.set_page_config(page_title="Library Management System", layout="wide")
-st.title("Library Management System")
+st.set_page_config(page_title="EAAA — Библиотека", layout="wide")
+load_styles()
 
 try:
     user = st.session_state.get("user")
     if user is None:
         login()
     else:
-        st.sidebar.caption("Библиотекарь" if user["role"] == "admin" else "Читатель")
-        if st.sidebar.button("Выйти"):
-            st.session_state.clear()
-            st.rerun()
-        if notice := st.session_state.pop("notice", None):
-            st.success(notice)
         if user["role"] == "admin":
             admin_panel()
         else:

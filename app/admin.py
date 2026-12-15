@@ -3,12 +3,13 @@ import streamlit as st
 from auth import require_role
 from dashboard import dashboard
 from database import connect
+from layout import navigation
 
 
 def admin_panel():
     require_role("admin")
-    section = st.sidebar.radio("Раздел", ["Книги", "Жанры", "Выдачи", "Читатели", "Dashboard"])
-    st.header(section)
+    section = navigation(["Книги", "Жанры", "Выдачи", "Читатели", "Dashboard"])
+    st.title(section)
     if section == "Dashboard":
         dashboard()
         return

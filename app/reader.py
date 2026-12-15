@@ -4,12 +4,14 @@ import streamlit as st
 
 from auth import require_role
 from database import connect
+from layout import navigation
 
 
 def reader_panel():
     user_id = require_role("reader")
-    section = st.sidebar.radio("Раздел", ["Каталог", "Список выдачи", "Мои выдачи", "Профиль"])
-    st.header(section)
+    section = navigation(["Каталог", "Список выдачи", "Мои выдачи", "Профиль"])
+    if section != "Каталог":
+        st.title(section)
     with connect() as conn:
         if section == "Каталог":
             message = catalog(conn, user_id)
@@ -31,10 +33,15 @@ def lock_reading_list(conn, user_id):
 
 def catalog(conn, user_id):
     names = {r["id"]: r["name"] for r in conn.execute("SELECT * FROM genres ORDER BY name")}
-    left, right = st.columns(2)
-    search = left.text_input("Поиск по названию или автору", max_chars=100)
-    genre = right.selectbox("Жанр", [0, *names], format_func=lambda i: names.get(i, "Все жанры"))
-    available = st.checkbox("Только в наличии")
+    st.html("""<div class="library-hero">
+      <h1>Найдите книгу</h1>
+      <p>Ищите по названию или автору. Уточняйте результаты по жанру и наличию.</p>
+    </div>""")
+    with st.container(key="catalog_filters"):
+        left, right = st.columns([3, 2])
+        search = left.text_input("Поиск по названию или автору", placeholder="Например, Dune или Camus", max_chars=100)
+        genre = right.selectbox("Жанр", [0, *names], format_func=lambda i: names.get(i, "Все жанры"))
+        available = st.checkbox("Только в наличии")
     rows = conn.execute("""
         SELECT p.id, p.name, p.author, c.name AS genre, p.publication_year, p.available
         FROM books p JOIN genres c ON c.id=p.genre_id
@@ -44,31 +51,43 @@ def catalog(conn, user_id):
     if not rows:
         st.info("По выбранным условиям книг нет.")
         return
-    st.dataframe([{k: v for k, v in row.items() if k != "id"} for row in rows], hide_index=True)
+    st.subheader("Каталог")
+    st.caption(f"Найдено книг: {len(rows)}")
+    detail, results = st.columns([2, 3])
     by_id = {r["id"]: r for r in rows}
-    book_id = st.selectbox("Карточка книги", list(by_id), format_func=lambda i: by_id[i]["name"])
+    with results:
+        for row in rows:
+            with st.container(border=True):
+                st.button(row["name"], key=f"open_book_{row['id']}", use_container_width=True,
+                          on_click=lambda book_id=row["id"]: st.session_state.update(catalog_book=book_id))
+                st.caption(f"{row['author']} · {row['publication_year']} · {row['genre']}")
+    book_id = st.session_state.get("catalog_book")
+    if book_id not in by_id:
+        book_id = rows[0]["id"]
     item = by_id[book_id]
-    st.subheader(item["name"])
-    st.write(item["author"])
-    st.write(item["genre"])
-    st.write(f'{item["publication_year"]} г. · Доступно {item["available"]} экз.')
-    if not item["available"]:
-        return
-    with st.form(f"add_{book_id}"):
-        quantity = st.number_input("Количество", 1, item["available"], 1)
-        if st.form_submit_button("Добавить в список"):
-            list_id = lock_reading_list(conn, user_id)
-            current = conn.execute("""
-                SELECT quantity FROM reading_list_items WHERE list_id=%s AND book_id=%s
-            """, (list_id, book_id)).fetchone()
-            if quantity + (current["quantity"] if current else 0) > item["available"]:
-                st.warning("Суммарное количество в списке превышает доступное число экземпляров.")
+    with detail.container(border=True):
+        st.subheader(item["name"])
+        st.write(item["author"])
+        st.caption(f'{item["genre"]} · {item["publication_year"]} г.')
+        st.write(f'Доступно: {item["available"]} экз.')
+        if not item["available"]:
+            return
+        with st.form(f"add_{book_id}", border=False):
+            quantity = st.number_input("Количество", 1, item["available"], 1)
+            if not st.form_submit_button("Добавить в список", type="primary"):
                 return
-            conn.execute("""
-                INSERT INTO reading_list_items (list_id,book_id,quantity) VALUES (%s,%s,%s)
-                ON CONFLICT (list_id,book_id) DO UPDATE SET quantity=reading_list_items.quantity+excluded.quantity
-            """, (list_id, book_id, quantity))
-            return "Книга добавлена в список."
+        list_id = lock_reading_list(conn, user_id)
+        current = conn.execute("""
+            SELECT quantity FROM reading_list_items WHERE list_id=%s AND book_id=%s
+        """, (list_id, book_id)).fetchone()
+        if quantity + (current["quantity"] if current else 0) > item["available"]:
+            st.warning("Суммарное количество в списке превышает доступное число экземпляров.")
+            return
+        conn.execute("""
+            INSERT INTO reading_list_items (list_id,book_id,quantity) VALUES (%s,%s,%s)
+            ON CONFLICT (list_id,book_id) DO UPDATE SET quantity=reading_list_items.quantity+excluded.quantity
+        """, (list_id, book_id, quantity))
+        return "Книга добавлена в список."
 
 
 def reading_list(conn, user_id):
@@ -101,7 +120,7 @@ def reading_list(conn, user_id):
                 conn.execute("DELETE FROM reading_list_items WHERE list_id=%s AND book_id=%s", (list_id, book_id))
             return "Список выдачи обновлён."
     confirmed = st.checkbox("Подтверждаю выдачу")
-    if st.button("Оформить выдачу", disabled=not confirmed):
+    if st.button("Оформить выдачу", type="primary", disabled=not confirmed):
         list_id = lock_reading_list(conn, user_id)
         current = conn.execute("""
             SELECT p.id,p.name,p.publication_year,p.available,i.quantity FROM reading_list_items i

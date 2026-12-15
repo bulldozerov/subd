@@ -40,8 +40,10 @@ BOOK_SQL = f"""
 def dashboard():
     require_role("admin")
     today = datetime.now(ZoneInfo("Asia/Almaty")).date()
-    period = st.date_input("Период", (today - timedelta(days=59), today))
-    st.button("Refresh", help="Повторно получить данные из PostgreSQL")
+    with st.container(key="catalog_filters"):
+        dates, action = st.columns([3, 1], vertical_alignment="bottom")
+        period = dates.date_input("Период", (today - timedelta(days=59), today))
+        action.button("Обновить", type="primary", help="Повторно получить данные из PostgreSQL")
     if len(period) != 2:
         st.info("Выберите начало и конец периода.")
         return
@@ -62,15 +64,20 @@ def dashboard():
         st.info("За выбранный период выдач нет.")
         return
     st.plotly_chart(px.line(pd.DataFrame(daily), x="day", y="copies", markers=True,
+                            color_discrete_sequence=["#007993"], height=330,
                             title="Выданные экземпляры по датам",
                             labels={"day": "Дата выдачи", "copies": "Экземпляры"}))
+    genre_chart, status_chart = st.columns(2)
     if genres:
-        st.plotly_chart(px.bar(pd.DataFrame(genres), x="genre", y="copies", title="Выдачи по жанрам",
+        genre_chart.plotly_chart(px.bar(pd.DataFrame(genres), x="genre", y="copies", title="Выдачи по жанрам",
+                               color_discrete_sequence=["#007993"], height=330,
                                labels={"genre": "Жанр", "copies": "Экземпляры"}))
     status_names = {"issued": "Выдана", "overdue": "Просрочена", "returned": "Возвращена"}
     for row in statuses:
         row["status"] = status_names[row["status"]]
-    st.plotly_chart(px.pie(pd.DataFrame(statuses), names="status", values="loans", title="Статусы выдач"))
+    status_chart.plotly_chart(px.pie(pd.DataFrame(statuses), names="status", values="loans",
+                                    color_discrete_sequence=["#007993", "#b84122", "#486e83"],
+                                    hole=0.52, height=330, title="Статусы выдач"))
     st.subheader("Популярные книги")
     if books:
         st.dataframe(books, hide_index=True, column_config={
